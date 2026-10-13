@@ -30,6 +30,6 @@ O relatório com a explicação da modelagem, das transformações, da câmera, 
 
 | Integrante | Matrícula |
 |---|---|
-| _Nome 1_ | _000000000_ |
-| _Nome 2_ | _000000000_ |
-| _Nome 3_ | _000000000_ |
+| _Leonardo Saracino de Almeida_ | _026031006_ |
+| _Yan Souto Novaes Souza_ | _123031035_ |
+| _Kevin Marinho Moreira_ | _623031056_ |
