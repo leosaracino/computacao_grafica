@@ -10,12 +10,44 @@ import {
     multiplyMat4,
 } from '../lib/utils.js';
 
+const CANVAS_WIDTH = 1024;
+const CANVAS_HEIGHT = 768;
+const BG_COLOR = { r: 0.6, g: 0.83, b: 0.98, a: 1.0 }; // Azul céu
+
+const ANIMATION_SPEED = 0.02;
+const CAMERA_FOLLOW_RATIO = 0.5; // 0 = câmera estática, 1 = câmera segue a pipa
+const CAMERA_NEAR = 0.1;
+const CAMERA_FAR = 10;
+
+const KITE_BASE_Y = 0.4;
+const KITE_OSC_AMP = 0.45;
+const KITE_ROT_AMP = 0.2;
+
+const RIBBON1_AMP = 0.3;
+const RIBBON1_DELAY = 0.8;
+const RIBBON2_AMP = 0.45;
+const RIBBON2_DELAY = 1.6;
+
+const KITE_HALF_W = 0.24;
+const KITE_TOP_Y = 0.24;
+const KITE_BOTTOM_Y = -0.36;
+
+const RIBBON_BOTTOM_X = 0.025;
+const RIBBON_BOTTOM_Y = -0.15;
+const RIBBON_RIGHT_X = 0.12;
+const RIBBON_RIGHT_Y = -0.09;
+
+const RIBBON_ATTACH_OFFSET = [0.07, -0.12, 0.0]; 
+
+// Cores
+const COLOR_RED = [0.93, 0.11, 0.14, 1.0];
+const COLOR_YELLOW = [1.0, 0.85, 0.18, 1.0];
+const COLOR_ORANGE = [1.0, 0.5, 0.15, 1.0];
+
 class Mesh {
     constructor(gpu, program, positions, colors) {
         this.program = program;
         this.shape = gpu.createShape([positions, colors], positions.length / 4);
-
-        // Cada objeto tem o seu uniform buffer com as matrizes model, view e projection.
         this.uniform = gpu.createUniform(program, new Float32Array(48));
     }
 
@@ -36,13 +68,9 @@ class Scene {
     constructor(gpu) {
         this.time = 0;
 
-        // Fração do movimento vertical da pipa acompanhada pela câmera.
-        // 0: câmera parada; 1: a pipa fica parada na tela.
-        this.cameraFollow = 0.5;
-
-        // Pontos de fixação da cauda, nas coordenadas locais de quem segura cada fita.
-        this.kiteTail = [0.0, -0.36, 0.0];
-        this.ribbonTail = [0.07, -0.12, 0.0];
+        // Ancoragem
+        this.kiteTail = [0.0, KITE_BOTTOM_Y, 0.0];
+        this.ribbonTail = RIBBON_ATTACH_OFFSET;
 
         this.program = gpu.createProgram(vertShaderSrc, fragShaderSrc);
 
@@ -52,14 +80,10 @@ class Scene {
     }
 
     createKite() {
-        // A origem fica no cruzamento das varetas, que é o centro da rotação da pipa.
-        const top = [0.0, 0.24, 0.0, 1.0];
-        const left = [-0.24, 0.0, 0.0, 1.0];
-        const right = [0.24, 0.0, 0.0, 1.0];
-        const bottom = [0.0, -0.36, 0.0, 1.0];
-
-        const red = [0.93, 0.11, 0.14, 1.0];
-        const yellow = [1.0, 0.85, 0.18, 1.0];
+        const top = [0.0, KITE_TOP_Y, 0.0, 1.0];
+        const left = [-KITE_HALF_W, 0.0, 0.0, 1.0];
+        const right = [KITE_HALF_W, 0.0, 0.0, 1.0];
+        const bottom = [0.0, KITE_BOTTOM_Y, 0.0, 1.0];
 
         const positions = [
             ...top, ...left, ...bottom,
@@ -67,23 +91,24 @@ class Scene {
         ];
 
         const colors = [
-            ...red, ...red, ...red,
-            ...yellow, ...yellow, ...yellow,
+            ...COLOR_RED, ...COLOR_RED, ...COLOR_RED,
+            ...COLOR_YELLOW, ...COLOR_YELLOW, ...COLOR_YELLOW,
         ];
 
         return [positions, colors];
     }
 
     createRibbon() {
-        // O vértice de fixação fica na origem, então a fita gira em torno dele.
+        // O ponto de fixação fica na origem (0,0) para facilitar a rotação e herança da matriz
+        const fix = [0.0, 0.0, 0.0, 1.0];
+        const bottom = [RIBBON_BOTTOM_X, RIBBON_BOTTOM_Y, 0.0, 1.0];
+        const right = [RIBBON_RIGHT_X, RIBBON_RIGHT_Y, 0.0, 1.0];
+
         const positions = [
-            0.0, 0.0, 0.0, 1.0,
-            0.025, -0.15, 0.0, 1.0,
-            0.12, -0.09, 0.0, 1.0,
+            ...fix, ...bottom, ...right
         ];
 
-        const orange = [1.0, 0.5, 0.15, 1.0];
-        const colors = [...orange, ...orange, ...orange];
+        const colors = [...COLOR_ORANGE, ...COLOR_ORANGE, ...COLOR_ORANGE];
 
         return [positions, colors];
     }
@@ -105,14 +130,12 @@ class Scene {
         model = multiplyMat4(rotate, model);
         model = multiplyMat4(translate, model);
 
-        // A fita herda as transformações de quem a segura (pipa ou fita anterior).
+        // Multiplica pelo pai pra herdar a transformação e colar no objeto de cima
         return multiplyMat4(parentModel, model);
     }
 
     createViewMatrix(kiteY) {
-        // A câmera sobe e desce com a pipa, mas só uma fração do deslocamento.
-        const cameraY = this.cameraFollow * kiteY;
-
+        const cameraY = CAMERA_FOLLOW_RATIO * kiteY;
         const eye = [0, cameraY, 1];
         const at = [0, cameraY, 0];
         const up = [0, 1, 0];
@@ -121,20 +144,19 @@ class Scene {
     }
 
     createProjectionMatrix() {
-        const aspect = 1024 / 768;
-        return createOrthographicMat4(-aspect, aspect, -1, 1, 0.1, 10);
+        const aspect = CANVAS_WIDTH / CANVAS_HEIGHT;
+        return createOrthographicMat4(-aspect, aspect, -1, 1, CAMERA_NEAR, CAMERA_FAR);
     }
 
     draw(gpu) {
-        this.time += 0.02;
+        this.time += ANIMATION_SPEED;
 
-        // A pipa sobe e desce e inclina no sentido em que está se movendo.
-        const kiteY = 0.4 + 0.45 * Math.sin(this.time);
-        const kiteAngle = 0.2 * Math.cos(this.time);
+        // Posição e inclinação atual da pipa
+        const kiteY = KITE_BASE_Y + KITE_OSC_AMP * Math.sin(this.time);
+        const kiteAngle = KITE_ROT_AMP * Math.cos(this.time);
 
-        // As fitas oscilam na mesma frequência da pipa, com amplitude maior e atraso de fase.
-        const ribbon1Angle = 0.3 * Math.cos(this.time - 0.8);
-        const ribbon2Angle = 0.45 * Math.cos(this.time - 1.6);
+        const ribbon1Angle = RIBBON1_AMP * Math.cos(this.time - RIBBON1_DELAY);
+        const ribbon2Angle = RIBBON2_AMP * Math.cos(this.time - RIBBON2_DELAY);
 
         const kiteModel = this.createKiteModelMatrix(kiteY, kiteAngle);
         const ribbon1Model = this.createRibbonModelMatrix(kiteModel, this.kiteTail, ribbon1Angle);
@@ -151,8 +173,8 @@ class Scene {
 
 class Main {
     async init() {
-        this.gpu = await WebGPU.createCanvas('#glcanvas', 1024, 768, {
-            clearColor: { r: 0.6, g: 0.83, b: 0.98, a: 1.0 },
+        this.gpu = await WebGPU.createCanvas('#glcanvas', CANVAS_WIDTH, CANVAS_HEIGHT, {
+            clearColor: BG_COLOR,
         });
         this.scene = new Scene(this.gpu);
     }
