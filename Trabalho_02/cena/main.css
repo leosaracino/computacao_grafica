@@ -1,0 +1,19 @@
+body {
+    margin: 0;
+    background: #20242b;
+    font-family: system-ui, sans-serif;
+    color: #e6e6e6;
+}
+
+canvas {
+    display: block;
+    width: 1024px;
+    height: 768px;
+    margin: 16px auto 8px;
+}
+
+#status {
+    text-align: center;
+    font-size: 14px;
+    white-space: pre-line;
+}

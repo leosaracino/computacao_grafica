@@ -1,30 +1,20 @@
-# Pipa animada em WebGPU
+# Computação Gráfica — trabalhos
 
-Trabalho da disciplina TCC-00291 — Computação Gráfica (IC/UFF), Prof. Marcos Lage.
+Trabalhos da disciplina TCC-00291 — Computação Gráfica (IC/UFF), Prof. Marcos Lage. Todos usam WebGPU e shaders WGSL e partem dos códigos de aula ([mlage/curso-cg](https://github.com/mlage/curso-cg)).
 
-Cena 2D de uma pipa voando sobre um céu de cor sólida, feita com WebGPU e shaders WGSL e construída a partir dos códigos de aula ([mlage/curso-cg](https://github.com/mlage/curso-cg)). A cena usa somente quatro triângulos, matrizes de modelagem, câmera e projeção ortográfica, e é animada com `requestAnimationFrame`.
-
-![Pipa](imagens/quadro-3.png)
+| Trabalho | Tema | Pasta |
+|---|---|---|
+| 01 | Pipa animada 2D: transformações, câmera e projeção ortográfica | [Trabalho_01](Trabalho_01/README.md) |
+| 02 | Stanford Bunny sobre mesa implícita: half-edge, marching cubes, textura e Phong com duas luzes | [Trabalho_02](Trabalho_02/README.md) |
 
 ## Como executar
 
-Os arquivos usam módulos ES e precisam ser servidos por HTTP:
+Os trabalhos usam módulos ES e precisam ser servidos por HTTP, a partir da raiz deste repositório:
 
-- **VS Code + Live Server:** abrir `pipa/main.html` com o Live Server; ou
-- **terminal:** na raiz do projeto, rodar `python3 -m http.server` e acessar `http://localhost:8000/pipa/main.html`.
+- **VS Code + Live Server:** abrir o `main.html` do trabalho e clicar em *Go Live* (porta 5501, configurada em `.vscode/settings.json`); ou
+- **terminal:** `python3 -m http.server` na raiz e acessar, por exemplo, `http://localhost:8000/Trabalho_02/cena/main.html`.
 
 É necessário um navegador com suporte a WebGPU (Chrome ou Edge recentes, por exemplo).
-
-## Estrutura
-
-```
-lib/        biblioteca de apoio usada em aula (webgpu.js, utils.js)
-pipa/       aplicação: main.html, main.css, main.js e shaders WGSL
-imagens/    capturas da animação usadas no relatório
-RELATORIO.md
-```
-
-O relatório com a explicação da modelagem, das transformações, da câmera, da projeção e da animação está em [RELATORIO.md](RELATORIO.md).
 
 ## Grupo
 
