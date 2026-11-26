@@ -20,6 +20,6 @@ Os trabalhos usam módulos ES e precisam ser servidos por HTTP, a partir da raiz
 
 | Integrante | Matrícula |
 |---|---|
-| _Nome 1_ | _000000000_ |
-| _Nome 2_ | _000000000_ |
-| _Nome 3_ | _000000000_ |
+| _Leonardo Saracino de Almeida_ | _026031006_ |
+| _Yan Souto Novaes Souza_ | _123031035_ |
+| _Kevin Marinho Moreira_ | _623031056_ |
