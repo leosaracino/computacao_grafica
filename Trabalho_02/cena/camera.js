@@ -1,47 +1,95 @@
 import { createLookAtMat4, createPerspectiveMat4 } from '../lib/utils.js';
 
 const DEG2RAD = Math.PI / 180;
-const HALF_PI = Math.PI / 2;
+const degToRad = (deg) => deg * DEG2RAD;
 
 const DEFAULT_TARGET = [0, 1.5, 0];
 const DEFAULT_RADIUS = 6.0;
-const DEFAULT_AZIMUTH = 0.5;
+const DEFAULT_AZIMUTH_DEG = 35;
 const DEFAULT_ELEVATION_DEG = 20;
 
 const DEFAULT_MIN_RADIUS = 2.5;
 const DEFAULT_MAX_RADIUS = 15.0;
-const ELEVATION_EPSILON = 0.05;
-const DEFAULT_MIN_ELEVATION = -HALF_PI + ELEVATION_EPSILON;
-const DEFAULT_MAX_ELEVATION = HALF_PI - ELEVATION_EPSILON;
+const MIN_ELEVATION_DEG = 5;
+const MAX_ELEVATION_DEG = 85;
 
 const DEFAULT_FOVY = Math.PI / 4;
 const DEFAULT_NEAR = 0.1;
 const DEFAULT_FAR = 50.0;
 
 const WORLD_UP = [0, 1, 0];
-
+const MIN_CANVAS_HEIGHT = 1;
 const ZOOM_SENSITIVITY = 0.001;
-const DRAG_SENSITIVITY = 0.007;
+const DRAG_SENSITIVITY = 0.005;
 
-function clamp(value, min, max) {
-    return Math.min(Math.max(value, min), max);
-}
+const PRIMARY_MOUSE_BUTTON = 0;
 
-export default class Camera {
-    constructor(options = {}) {
+const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
+
+export class Camera {
+    constructor(canvas, options = {}) {
+        this.canvas = canvas;
+
         this.target = options.target ?? [...DEFAULT_TARGET];
         this.radius = options.radius ?? DEFAULT_RADIUS;
-        this.azimuth = options.azimuth ?? DEFAULT_AZIMUTH;
-        this.elevation = options.elevation ?? DEFAULT_ELEVATION_DEG * DEG2RAD;
+        this.azimuth = options.azimuth ?? degToRad(DEFAULT_AZIMUTH_DEG);
+        this.elevation = options.elevation ?? degToRad(DEFAULT_ELEVATION_DEG);
 
-        this.minRadius = options.minRadius ?? DEFAULT_MIN_RADIUS;
-        this.maxRadius = options.maxRadius ?? DEFAULT_MAX_RADIUS;
-        this.minElevation = options.minElevation ?? DEFAULT_MIN_ELEVATION;
-        this.maxElevation = options.maxElevation ?? DEFAULT_MAX_ELEVATION;
+        this.minRadius = DEFAULT_MIN_RADIUS;
+        this.maxRadius = DEFAULT_MAX_RADIUS;
+        this.minElevation = degToRad(MIN_ELEVATION_DEG);
+        this.maxElevation = degToRad(MAX_ELEVATION_DEG);
 
-        this.fovy = options.fovy ?? DEFAULT_FOVY;
-        this.near = options.near ?? DEFAULT_NEAR;
-        this.far = options.far ?? DEFAULT_FAR;
+        this.fovy = DEFAULT_FOVY;
+        this.near = DEFAULT_NEAR;
+        this.far = DEFAULT_FAR;
+
+        this._dragging = false;
+        this._lastX = 0;
+        this._lastY = 0;
+
+        this._bindEvents();
+    }
+
+    _bindEvents() {
+        this.canvas.addEventListener(
+            'wheel',
+            (e) => {
+                e.preventDefault();
+                this.radius *= Math.exp(e.deltaY * ZOOM_SENSITIVITY);
+                this.radius = clamp(this.radius, this.minRadius, this.maxRadius);
+            },
+            { passive: false },
+        );
+
+        this.canvas.addEventListener('pointerdown', (e) => {
+            if (e.button !== PRIMARY_MOUSE_BUTTON) return;
+            this._dragging = true;
+            this._lastX = e.clientX;
+            this._lastY = e.clientY;
+            this.canvas.setPointerCapture(e.pointerId);
+        });
+
+        this.canvas.addEventListener('pointermove', (e) => {
+            if (!this._dragging) return;
+            const dx = e.clientX - this._lastX;
+            const dy = e.clientY - this._lastY;
+            this._lastX = e.clientX;
+            this._lastY = e.clientY;
+
+            this.azimuth -= dx * DRAG_SENSITIVITY;
+            this.elevation = clamp(
+                this.elevation + dy * DRAG_SENSITIVITY,
+                this.minElevation,
+                this.maxElevation,
+            );
+        });
+
+        const stopDrag = () => {
+            this._dragging = false;
+        };
+        this.canvas.addEventListener('pointerup', stopDrag);
+        this.canvas.addEventListener('pointercancel', stopDrag);
     }
 
     getEye() {
@@ -61,57 +109,10 @@ export default class Camera {
         return createLookAtMat4(this.getEye(), this.target, WORLD_UP, true);
     }
 
-    getProjectionMatrix(aspect) {
+    getProjectionMatrix() {
+        const aspect = this.canvas.width / Math.max(MIN_CANVAS_HEIGHT, this.canvas.height);
         return createPerspectiveMat4(this.fovy, aspect, this.near, this.far);
     }
-
-    attachControls(canvas) {
-        // Zoom com roda do mouse
-        canvas.addEventListener('wheel', (event) => {
-            event.preventDefault();
-            this.radius = clamp(
-                this.radius * Math.exp(event.deltaY * ZOOM_SENSITIVITY),
-                this.minRadius,
-                this.maxRadius,
-            );
-        }, { passive: false });
-
-        // Arrastar com o mouse muda azimute e elevação mas mantem centralizado no target
-        let dragging = false;
-        let lastX = 0;
-        let lastY = 0;
-
-        canvas.addEventListener('pointerdown', (event) => {
-            dragging = true;
-            lastX = event.clientX;
-            lastY = event.clientY;
-            canvas.setPointerCapture(event.pointerId);
-        });
-
-        canvas.addEventListener('pointermove', (event) => {
-            if (!dragging) return;
-            const dx = event.clientX - lastX;
-            const dy = event.clientY - lastY;
-            lastX = event.clientX;
-            lastY = event.clientY;
-
-            this.azimuth -= dx * DRAG_SENSITIVITY;
-            this.elevation = clamp(
-                this.elevation + dy * DRAG_SENSITIVITY,
-                this.minElevation,
-                this.maxElevation,
-            );
-        });
-
-        const stopDrag = (event) => {
-            if (!dragging) return;
-            dragging = false;
-            if (canvas.hasPointerCapture(event.pointerId)) {
-                canvas.releasePointerCapture(event.pointerId);
-            }
-        };
-
-        canvas.addEventListener('pointerup', stopDrag);
-        canvas.addEventListener('pointercancel', stopDrag);
-    }
 }
+
+export default Camera;
