@@ -5,27 +5,138 @@
 // conforme as etapas do plano forem concluídas.
 // add Etapa 1: cena base (câmera, projeção, profundidade, fundo).
 // add Etapa 2: chão texturizado com Phong por fragmento.
+// Etapa 3: cena base e iluminação de Phong com duas luzes.
 import WebGPU from '../lib/webgpu.js';
 import {
     createIdentityMat4,
     createNormalMat4,
     createTranslationMat4,
+    multiplyMat4,
 } from '../lib/utils.js';
 import Camera from './camera.js';
-import basicVert from './basic.vert.js';
-import basicFrag from './basic.frag.js';
 import phongVert from './phong.vert.js';
+import phongFrag from './phong.frag.js';
+import phongTextureVert from './phong-texture.vert.js';
 import phongTextureFrag from './phong-texture.frag.js';
 import { createFloorGeometry } from './floor.js';
 
-const BACKGROUND = { r: 0.20, g: 0.20, b: 0.21, a: 1 };
+const DEG_TO_RAD = Math.PI / 180;
+const degToRad = (deg) => deg * DEG_TO_RAD;
+
+const CANVAS_CONFIG = {
+    selector: '#glcanvas',
+    width: 1024,
+    height: 768,
+    clearColor: { r: 0.20, g: 0.20, b: 0.21, a: 1.0 },
+};
+
+const ASSETS = {
+    bunnyPly: '../assets/bun_zipper.ply',
+    floorTexture: '../assets/Tiles074_1K-JPG_Color.jpg',
+};
+
+const CAMERA_CONFIG = {
+    target: [0, 1.5, 0],
+    radius: 6.0,
+    azimuth: degToRad(35),
+    elevation: degToRad(20),
+};
+
+const FLOOR_CONFIG = {
+    halfSize: 8,
+    tileSize: 2,
+};
+
+const TEST_CUBE_CONFIG = {
+    halfExtent: 0.5,
+    centerY: 1.5,
+};
+
+const VEC4_FLOATS = 4;
+const VEC4_STRIDE = VEC4_FLOATS * Float32Array.BYTES_PER_ELEMENT;
+
+const SHADER_LOCATIONS = {
+    position: 0,
+    normal: 1,
+    uv: 2,
+};
+
+const TEXTURE_BINDING = {
+    group: 1,
+    sampler: 0,
+    texture: 1,
+};
+
+// 4 mat4x4 (64 floats) + 7 vec4 (28 floats) = 92 floats
+const PHONG_UNIFORM_OFFSETS = {
+    model: 0,
+    view: 16,
+    projection: 32,
+    normalMatrix: 48,
+    light0Pos: 64,
+    light1Pos: 68,
+    light0Color: 72,
+    light1Color: 76,
+    ambientColor: 80,
+    baseColor: 84,
+    material: 88, // ka, kd, ks, shininess
+};
+const PHONG_UNIFORM_FLOATS = PHONG_UNIFORM_OFFSETS.material + VEC4_FLOATS;
+
+const PIPELINE_DEFAULTS = {
+    cullMode: 'back',
+    frontFace: 'ccw',
+    depth: true,
+};
+
+const FLOOR_SAMPLER_OPTIONS = {
+    addressModeU: 'repeat',
+    addressModeV: 'repeat',
+    magFilter: 'linear',
+    minFilter: 'linear',
+    mipmapFilter: 'linear',
+};
 
 const LIGHTS = {
-    light1Pos: [4.0, 6.0, 4.0, 1.0],
-    light1Color: [0.95, 0.93, 0.88, 1.0],
-    light2Pos: [-5.0, 4.0, -3.0, 1.0],
-    light2Color: [0.35, 0.40, 0.50, 1.0],
+    positions: [
+        [3.0, 5.0, 3.0, 1.0],
+        [-4.0, 3.5, -2.0, 1.0],
+    ],
+    colors: [
+        [0.70, 0.70, 0.70, 1.0],
+        [0.34, 0.38, 0.44, 1.0],
+    ],
+    ambient: [1.0, 1.0, 1.0, 1.0],
 };
+
+// params: [ka, kd, ks, shininess]
+const MATERIALS = {
+    bunny: { baseColor: [0.95, 0.92, 0.82, 1.0], params: [0.20, 0.75, 0.15, 32.0] },
+    table: { baseColor: [0.30, 0.52, 0.90, 1.0], params: [0.20, 0.75, 0.15, 24.0] },
+    floor: { baseColor: [1.0, 1.0, 1.0, 1.0],    params: [0.20, 0.80, 0.20, 24.0]  },
+};
+
+const createVec4BufferLayout = (shaderLocation) => ({
+    arrayStride: VEC4_STRIDE,
+    attributes: [{ shaderLocation, offset: 0, format: 'float32x4' }],
+});
+
+function writePhongUniforms(data, model, view, projection, material) {
+    const normalMatrix = createNormalMat4(multiplyMat4(view, model));
+    const offset = PHONG_UNIFORM_OFFSETS;
+
+    data.set(model, offset.model);
+    data.set(view, offset.view);
+    data.set(projection, offset.projection);
+    data.set(normalMatrix, offset.normalMatrix);
+    data.set(LIGHTS.positions[0], offset.light0Pos);
+    data.set(LIGHTS.positions[1], offset.light1Pos);
+    data.set(LIGHTS.colors[0], offset.light0Color);
+    data.set(LIGHTS.colors[1], offset.light1Color);
+    data.set(LIGHTS.ambient, offset.ambientColor);
+    data.set(material.baseColor, offset.baseColor);
+    data.set(material.params, offset.material);
+}
 
 async function createMipmappedTextureFromImage(gpu, url) {
     const response = await fetch(url);
@@ -33,11 +144,14 @@ async function createMipmappedTextureFromImage(gpu, url) {
         throw new Error(`Textura não carregou: HTTP ${response.status}.`);
     }
 
+    const MIN_MIP_SIZE = 1;
+    const TEXTURE_DEPTH = 1;
+
     const bitmap = await createImageBitmap(await response.blob());
     const mipLevelCount = Math.floor(Math.log2(Math.max(bitmap.width, bitmap.height))) + 1;
 
     const texture = gpu.device.createTexture({
-        size: [bitmap.width, bitmap.height, 1],
+        size: [bitmap.width, bitmap.height, TEXTURE_DEPTH],
         mipLevelCount,
         format: 'rgba8unorm',
         usage:
@@ -52,8 +166,8 @@ async function createMipmappedTextureFromImage(gpu, url) {
 
     for (let level = 0; level < mipLevelCount; level++) {
         if (level > 0) {
-            width = Math.max(1, width >> 1);
-            height = Math.max(1, height >> 1);
+            width = Math.max(MIN_MIP_SIZE, Math.floor(width / 2));
+            height = Math.max(MIN_MIP_SIZE, Math.floor(height / 2));
 
             const canvas = new OffscreenCanvas(width, height);
             const ctx = canvas.getContext('2d');
@@ -75,7 +189,7 @@ async function createMipmappedTextureFromImage(gpu, url) {
 }
 
 async function loadAssets(gpu) {
-    const plyResponse = await fetch(new URL('../assets/bun_zipper.ply', import.meta.url));
+    const plyResponse = await fetch(new URL(ASSETS.bunnyPly, import.meta.url));
     if (!plyResponse.ok) {
         throw new Error(`bun_zipper.ply não carregou: HTTP ${plyResponse.status}.`);
     }
@@ -85,7 +199,7 @@ async function loadAssets(gpu) {
 
     const floorTexture = await createMipmappedTextureFromImage(
         gpu,
-        new URL('../assets/Tiles074_1K-JPG_Color.jpg', import.meta.url),
+        new URL(ASSETS.floorTexture, import.meta.url),
     );
 
     return {
@@ -94,161 +208,138 @@ async function loadAssets(gpu) {
     };
 }
 
-function createTestCubeGeometry() {
-    const positions = [
+function createTestCubeGeometry(half = TEST_CUBE_CONFIG.halfExtent) {
+    const faces = [
         // Frente (+Z)
-        -0.5, -0.5,  0.5, 1,   0.5, -0.5,  0.5, 1,   0.5,  0.5,  0.5, 1,  -0.5,  0.5,  0.5, 1,
+        {
+            normal: [0, 0, 1],
+            corners: [[-half, -half, half], [half, -half, half], [half, half, half], [-half, half, half]],
+        },
         // Trás (-Z)
-         0.5, -0.5, -0.5, 1,  -0.5, -0.5, -0.5, 1,  -0.5,  0.5, -0.5, 1,   0.5,  0.5, -0.5, 1,
+        {
+            normal: [0, 0, -1],
+            corners: [[half, -half, -half], [-half, -half, -half], [-half, half, -half], [half, half, -half]],
+        },
         // Topo (+Y)
-        -0.5,  0.5,  0.5, 1,   0.5,  0.5,  0.5, 1,   0.5,  0.5, -0.5, 1,  -0.5,  0.5, -0.5, 1,
+        {
+            normal: [0, 1, 0],
+            corners: [[-half, half, half], [half, half, half], [half, half, -half], [-half, half, -half]],
+        },
         // Base (-Y)
-        -0.5, -0.5, -0.5, 1,   0.5, -0.5, -0.5, 1,   0.5, -0.5,  0.5, 1,  -0.5, -0.5,  0.5, 1,
+        {
+            normal: [0, -1, 0],
+            corners: [[-half, -half, -half], [half, -half, -half], [half, -half, half], [-half, -half, half]],
+        },
         // Direita (+X)
-         0.5, -0.5,  0.5, 1,   0.5, -0.5, -0.5, 1,   0.5,  0.5, -0.5, 1,   0.5,  0.5,  0.5, 1,
+        {
+            normal: [1, 0, 0],
+            corners: [[half, -half, half], [half, -half, -half], [half, half, -half], [half, half, half]],
+        },
         // Esquerda (-X)
-        -0.5, -0.5, -0.5, 1,  -0.5, -0.5,  0.5, 1,  -0.5,  0.5,  0.5, 1,  -0.5,  0.5, -0.5, 1,
+        {
+            normal: [-1, 0, 0],
+            corners: [[-half, -half, -half], [-half, -half, half], [-half, half, half], [-half, half, -half]],
+        },
     ];
 
-    const faceColors = [
-        [0.90, 0.35, 0.35, 1],
-        [0.35, 0.75, 0.45, 1],
-        [0.30, 0.52, 0.90, 1],
-        [0.90, 0.75, 0.30, 1],
-        [0.75, 0.40, 0.85, 1],
-        [0.35, 0.80, 0.85, 1],
-    ];
-
-    const colors = [];
+    const positions = [];
+    const normals = [];
     const indices = [];
 
-    for (let f = 0; f < 6; f++) {
-        for (let v = 0; v < 4; v++) {
-            colors.push(...faceColors[f]);
+    for (const face of faces) {
+        const base = positions.length / VEC4_FLOATS;
+
+        for (const corner of face.corners) {
+            positions.push(...corner, 1);
+            normals.push(...face.normal, 0);
         }
-        const base = f * 4;
+
         indices.push(base, base + 1, base + 2, base, base + 2, base + 3);
     }
 
     return {
-        buffers: [positions, colors],
+        buffers: [positions, normals],
         indices,
     };
 }
 
-class Mesh {
-    constructor(gpu, program, geometry, model = createIdentityMat4()) {
+class PhongMesh {
+    constructor(gpu, program, geometry, material, options = {}) {
         this.gpu = gpu;
         this.program = program;
-        this.model = model;
+        this.material = material;
+        this.model = options.model ?? createIdentityMat4();
         this.shape = gpu.createShape(geometry);
-        this.uniform = gpu.createUniform(program, new Float32Array(48));
+        this.uniform = gpu.createUniform(program, new Float32Array(PHONG_UNIFORM_FLOATS));
+
+        this.bindGroups = [this.uniform.bindGroup];
+
+        if (options.texture) {
+            const sampler = gpu.createSampler(options.samplerOptions ?? FLOOR_SAMPLER_OPTIONS);
+            const textureBindGroup = gpu.createBindGroup(
+                program,
+                [
+                    { binding: TEXTURE_BINDING.sampler, resource: sampler },
+                    { binding: TEXTURE_BINDING.texture, resource: options.texture.createView() },
+                ],
+                TEXTURE_BINDING.group,
+            );
+            this.bindGroups.push(textureBindGroup);
+        }
     }
 
     draw(view, projection) {
-        this.uniform.data.set(this.model, 0);
-        this.uniform.data.set(view, 16);
-        this.uniform.data.set(projection, 32);
+        writePhongUniforms(this.uniform.data, this.model, view, projection, this.material);
         this.gpu.writeBuffer(this.uniform.buffer, this.uniform.data);
-        this.gpu.draw(this.program, this.shape, [this.uniform.bindGroup]);
-    }
-}
-
-class FloorMesh {
-    constructor(gpu, program, texture) {
-        this.gpu = gpu;
-        this.program = program;
-        this.model = createIdentityMat4();
-        this.normalMatrix = createNormalMat4(this.model);
-        this.shape = gpu.createShape(createFloorGeometry(8, 2));
-
-        // 4 mat4x4 (64 floats) + 6 vec4 (24 floats) = 88 floats
-        this.uniform = gpu.createUniform(program, new Float32Array(88));
-
-        const sampler = gpu.createSampler({
-            addressModeU: 'repeat',
-            addressModeV: 'repeat',
-            magFilter: 'linear',
-            minFilter: 'linear',
-            mipmapFilter: 'linear',
-        });
-
-        this.textureBindGroup = gpu.createBindGroup(
-            program,
-            [
-                { binding: 0, resource: sampler },
-                { binding: 1, resource: texture.createView() },
-            ],
-            1,
-        );
-    }
-
-    draw(view, projection, eye) {
-        const d = this.uniform.data;
-        d.set(this.model, 0);
-        d.set(view, 16);
-        d.set(projection, 32);
-        d.set(this.normalMatrix, 48);
-        d.set([eye[0], eye[1], eye[2], 1.0], 64);
-        d.set(LIGHTS.light1Pos, 68);
-        d.set(LIGHTS.light1Color, 72);
-        d.set(LIGHTS.light2Pos, 76);
-        d.set(LIGHTS.light2Color, 80);
-        d.set([0.25, 0.85, 0.05, 8.0], 84); // ka, kd, ks, shininess
-
-        this.gpu.writeBuffer(this.uniform.buffer, d);
-        this.gpu.draw(this.program, this.shape, [
-            this.uniform.bindGroup,
-            this.textureBindGroup,
-        ]);
+        this.gpu.draw(this.program, this.shape, this.bindGroups);
     }
 }
 
 class Scene {
     constructor(gpu, floorTexture) {
         this.gpu = gpu;
-        this.camera = new Camera(gpu.canvas, {
-            target: [0, 1.5, 0],
-            radius: 6.0,
-            azimuth: 0.6,
-            elevation: (20 * Math.PI) / 180,
-        });
+        this.camera = new Camera(gpu.canvas, CAMERA_CONFIG);
 
-        this.basicProgram = gpu.createProgram(basicVert, basicFrag, {
-            cullMode: 'back',
-            frontFace: 'ccw',
-            depth: true,
-        });
-
-        this.floorProgram = gpu.createProgram(phongVert, phongTextureFrag, {
-            cullMode: 'back',
-            frontFace: 'ccw',
-            depth: true,
+        this.phongProgram = gpu.createProgram(phongVert, phongFrag, {
+            ...PIPELINE_DEFAULTS,
             buffers: [
-                { arrayStride: 4 * 4, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x4' }] },
-                { arrayStride: 4 * 4, attributes: [{ shaderLocation: 1, offset: 0, format: 'float32x4' }] },
-                { arrayStride: 4 * 4, attributes: [{ shaderLocation: 2, offset: 0, format: 'float32x4' }] },
+                createVec4BufferLayout(SHADER_LOCATIONS.position),
+                createVec4BufferLayout(SHADER_LOCATIONS.normal),
             ],
         });
 
-        this.floor = new FloorMesh(gpu, this.floorProgram, floorTexture);
+        this.floorProgram = gpu.createProgram(phongTextureVert, phongTextureFrag, {
+            ...PIPELINE_DEFAULTS,
+            buffers: [
+                createVec4BufferLayout(SHADER_LOCATIONS.position),
+                createVec4BufferLayout(SHADER_LOCATIONS.normal),
+                createVec4BufferLayout(SHADER_LOCATIONS.uv),
+            ],
+        });
+
         this.meshes = [
-            new Mesh(
+            new PhongMesh(
                 gpu,
-                this.basicProgram,
+                this.floorProgram,
+                createFloorGeometry(FLOOR_CONFIG.halfSize, FLOOR_CONFIG.tileSize),
+                MATERIALS.floor,
+                { texture: floorTexture },
+            ),
+            new PhongMesh(
+                gpu,
+                this.phongProgram,
                 createTestCubeGeometry(),
-                createTranslationMat4(0, 1.5, 0),
+                MATERIALS.table,
+                { model: createTranslationMat4(0, TEST_CUBE_CONFIG.centerY, 0) },
             ),
         ];
     }
 
     draw() {
-        const eye = this.camera.getEye();
         const view = this.camera.getViewMatrix();
         const projection = this.camera.getProjectionMatrix();
 
         this.gpu.start();
-        this.floor.draw(view, projection, eye);
         for (const mesh of this.meshes) {
             mesh.draw(view, projection);
         }
@@ -260,14 +351,19 @@ class Main {
     async init() {
         const status = document.querySelector('#status');
         try {
-            this.gpu = await WebGPU.createCanvas('#glcanvas', 1024, 768, {
-                clearColor: BACKGROUND,
-                depth: true,
-            });
+            this.gpu = await WebGPU.createCanvas(
+                CANVAS_CONFIG.selector,
+                CANVAS_CONFIG.width,
+                CANVAS_CONFIG.height,
+                {
+                    clearColor: CANVAS_CONFIG.clearColor,
+                    depth: true,
+                },
+            );
             const { floorTexture, report } = await loadAssets(this.gpu);
             this.scene = new Scene(this.gpu, floorTexture);
 
-            status.textContent = `Etapa 2 | ${report}\nRoda do mouse: zoom | Clicar e arrastar: girar`;
+            status.textContent = `Etapa 3 | ${report}\nRoda do mouse: zoom | Clicar e arrastar: girar`;
             this.render();
         } catch (error) {
             console.error(error);
