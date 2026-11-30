@@ -176,7 +176,29 @@ export class HalfEdgeDS {
       }
     }
   }
+  
+  getTopologyStats() {
+    let boundaryVertices = 0;
+    let isolatedVertices = 0;
 
+    for (let vId = 0; vId < this.vertices.length; vId++) {
+      const v = this.vertices[vId];
+      if (v.he === null) {
+        isolatedVertices++;
+      } else if (v.he.opposite === null) {
+        boundaryVertices++;
+      }
+    }
+
+    return {
+      vertices: this.vertices.length,
+      faces: this.faces.length,
+      halfEdges: this.halfEdges.length,
+      boundaryVertices,
+      isolatedVertices,
+    };
+  }
+  
   getVBOs() {
     const coords = [];
     const colors = [];
