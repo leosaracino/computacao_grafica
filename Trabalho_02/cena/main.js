@@ -10,15 +10,18 @@ import WebGPU from '../lib/webgpu.js';
 import {
     createIdentityMat4,
     createNormalMat4,
+    createScaleMat4,
     createTranslationMat4,
     multiplyMat4,
 } from '../lib/utils.js';
+import { HalfEdgeDS } from '../lib/half-edge.js';
 import Camera from './camera.js';
 import phongVert from './phong.vert.js';
 import phongFrag from './phong.frag.js';
 import phongTextureVert from './phong-texture.vert.js';
 import phongTextureFrag from './phong-texture.frag.js';
 import { createFloorGeometry } from './floor.js';
+import { loadPly } from './ply-loader.js';
 
 const DEG_TO_RAD = Math.PI / 180;
 const degToRad = (deg) => deg * DEG_TO_RAD;
@@ -47,9 +50,10 @@ const FLOOR_CONFIG = {
     tileSize: 2,
 };
 
-const TEST_CUBE_CONFIG = {
-    halfExtent: 0.5,
-    centerY: 1.5,
+const BUNNY_CONFIG = {
+    scale: 6.5,
+    tableTopY: 1.6,
+    sinkY: 0.0, // se a base irregular parecer flutuando sobre a mesa, ajustar para ~0.005
 };
 
 const VEC4_FLOATS = 4;
@@ -83,6 +87,8 @@ const PHONG_UNIFORM_OFFSETS = {
 };
 const PHONG_UNIFORM_FLOATS = PHONG_UNIFORM_OFFSETS.material + VEC4_FLOATS;
 
+// Com o Bunny apoiado sobre a mesa os buracos da base ficam ocultos.
+// Se ficarem visíveis, usar cullMode: 'none' no pipeline do Bunny e inverter a normal no frag shader.
 const PIPELINE_DEFAULTS = {
     cullMode: 'back',
     frontFace: 'ccw',
@@ -120,6 +126,41 @@ const createVec4BufferLayout = (shaderLocation) => ({
     arrayStride: VEC4_STRIDE,
     attributes: [{ shaderLocation, offset: 0, format: 'float32x4' }],
 });
+
+function createBunnyModelMatrix(bounds, config = BUNNY_CONFIG) {
+    const { scale, tableTopY, sinkY } = config;
+    const { cx, ymin, cz, width, height, depth } = bounds;
+
+    const tx = -cx * scale;
+    const ty = tableTopY - ymin * scale - sinkY;
+    const tz = -cz * scale;
+
+    const S = createScaleMat4(scale, scale, scale);
+    const T = createTranslationMat4(tx, ty, tz);
+
+    return {
+        model: multiplyMat4(T, S),
+        scale,
+        translation: [tx, ty, tz],
+        scaledSize: [width * scale, height * scale, depth * scale],
+    };
+}
+
+function createBunnyGeometry(bunnyPly) {
+    const heds = new HalfEdgeDS();
+    heds.build(bunnyPly.coords, bunnyPly.indices);
+    const [coords, , normals, indices] = heds.getVBOs();
+
+    // Opcional para o relatório (Etapa 4b)
+    if (typeof heds.getTopologyStats === 'function') {
+        console.info('[4b] HalfEdge stats:', heds.getTopologyStats());
+    }
+
+    return {
+        buffers: [coords, normals],
+        indices,
+    };
+}
 
 function writePhongUniforms(data, model, view, projection, material) {
     const normalMatrix = createNormalMat4(multiplyMat4(view, model));
@@ -189,77 +230,15 @@ async function createMipmappedTextureFromImage(gpu, url) {
 }
 
 async function loadAssets(gpu) {
-    const plyResponse = await fetch(new URL(ASSETS.bunnyPly, import.meta.url));
-    if (!plyResponse.ok) {
-        throw new Error(`bun_zipper.ply não carregou: HTTP ${plyResponse.status}.`);
-    }
-    const header = (await plyResponse.text()).split('end_header')[0];
-    const vertices = header.match(/element vertex (\d+)/)?.[1];
-    const faces = header.match(/element face (\d+)/)?.[1];
-
-    const floorTexture = await createMipmappedTextureFromImage(
-        gpu,
-        new URL(ASSETS.floorTexture, import.meta.url),
-    );
+    const [bunnyPly, floorTexture] = await Promise.all([
+        loadPly(new URL(ASSETS.bunnyPly, import.meta.url)),
+        createMipmappedTextureFromImage(gpu, new URL(ASSETS.floorTexture, import.meta.url)),
+    ]);
 
     return {
+        bunnyPly,
         floorTexture,
-        report: `PLY: ${vertices} vértices, ${faces} faces · textura: ${floorTexture.width}x${floorTexture.height}`,
-    };
-}
-
-function createTestCubeGeometry(half = TEST_CUBE_CONFIG.halfExtent) {
-    const faces = [
-        // Frente (+Z)
-        {
-            normal: [0, 0, 1],
-            corners: [[-half, -half, half], [half, -half, half], [half, half, half], [-half, half, half]],
-        },
-        // Trás (-Z)
-        {
-            normal: [0, 0, -1],
-            corners: [[half, -half, -half], [-half, -half, -half], [-half, half, -half], [half, half, -half]],
-        },
-        // Topo (+Y)
-        {
-            normal: [0, 1, 0],
-            corners: [[-half, half, half], [half, half, half], [half, half, -half], [-half, half, -half]],
-        },
-        // Base (-Y)
-        {
-            normal: [0, -1, 0],
-            corners: [[-half, -half, -half], [half, -half, -half], [half, -half, half], [-half, -half, half]],
-        },
-        // Direita (+X)
-        {
-            normal: [1, 0, 0],
-            corners: [[half, -half, half], [half, -half, -half], [half, half, -half], [half, half, half]],
-        },
-        // Esquerda (-X)
-        {
-            normal: [-1, 0, 0],
-            corners: [[-half, -half, -half], [-half, -half, half], [-half, half, half], [-half, half, -half]],
-        },
-    ];
-
-    const positions = [];
-    const normals = [];
-    const indices = [];
-
-    for (const face of faces) {
-        const base = positions.length / VEC4_FLOATS;
-
-        for (const corner of face.corners) {
-            positions.push(...corner, 1);
-            normals.push(...face.normal, 0);
-        }
-
-        indices.push(base, base + 1, base + 2, base, base + 2, base + 3);
-    }
-
-    return {
-        buffers: [positions, normals],
-        indices,
+        report: `PLY: ${bunnyPly.vertexCount} vértices, ${bunnyPly.faceCount} faces · textura: ${floorTexture.width}x${floorTexture.height}`,
     };
 }
 
@@ -296,7 +275,7 @@ class PhongMesh {
 }
 
 class Scene {
-    constructor(gpu, floorTexture) {
+    constructor(gpu, floorTexture, bunnyPly) {
         this.gpu = gpu;
         this.camera = new Camera(gpu.canvas, CAMERA_CONFIG);
 
@@ -317,6 +296,16 @@ class Scene {
             ],
         });
 
+        this.bunnyPlacement = createBunnyModelMatrix(bunnyPly.bounds);
+        const bunnyGeometry = createBunnyGeometry(bunnyPly);
+
+        console.info('[4c] Bunny bounds:', bunnyPly.bounds);
+        console.info('[4c] Bunny placement:', {
+            scale: this.bunnyPlacement.scale,
+            translation: this.bunnyPlacement.translation,
+            scaledSize: this.bunnyPlacement.scaledSize,
+        });
+
         this.meshes = [
             new PhongMesh(
                 gpu,
@@ -328,10 +317,11 @@ class Scene {
             new PhongMesh(
                 gpu,
                 this.phongProgram,
-                createTestCubeGeometry(),
-                MATERIALS.table,
-                { model: createTranslationMat4(0, TEST_CUBE_CONFIG.centerY, 0) },
+                bunnyGeometry,
+                MATERIALS.bunny,
+                { model: this.bunnyPlacement.model },
             ),
+            // Etapa 5: inserir aqui a PhongMesh da mesa gerada por Marching Cubes (MATERIALS.table)
         ];
     }
 
@@ -360,10 +350,14 @@ class Main {
                     depth: true,
                 },
             );
-            const { floorTexture, report } = await loadAssets(this.gpu);
-            this.scene = new Scene(this.gpu, floorTexture);
+            const { bunnyPly, floorTexture, report } = await loadAssets(this.gpu);
+            this.scene = new Scene(this.gpu, floorTexture, bunnyPly);
 
-            status.textContent = `Etapa 3 | ${report}\nRoda do mouse: zoom | Clicar e arrastar: girar`;
+            const [tx, ty, tz] = this.scene.bunnyPlacement.translation;
+            const [w, h] = this.scene.bunnyPlacement.scaledSize;
+            status.textContent =
+                `Etapa 4c | ${report} · T=(${tx.toFixed(3)}, ${ty.toFixed(3)}, ${tz.toFixed(3)}) · L=${w.toFixed(2)}, H=${h.toFixed(2)}\n` +
+                `Roda do mouse: zoom | Clicar e arrastar: girar`;
             this.render();
         } catch (error) {
             console.error(error);
