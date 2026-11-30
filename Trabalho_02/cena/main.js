@@ -1,11 +1,9 @@
-// Esqueleto inicial do Trabalho 02 (etapa 0 do plano).
-// Só confere o ambiente: inicializa o WebGPU, limpa a tela com a cor de fundo
-// e verifica se os dois arquivos de entrada carregam. Os módulos da cena
-// (ply-loader, half-edge, marching cubes, chão, câmera, shaders) entram aqui
-// conforme as etapas do plano forem concluídas.
-// add Etapa 1: cena base (câmera, projeção, profundidade, fundo).
-// add Etapa 2: chão texturizado com Phong por fragmento.
-// Etapa 3: cena base e iluminação de Phong com duas luzes.
+// Trabalho 02: Stanford Bunny sobre mesa implícita.
+// Etapa 1: cena base (câmera, projeção, profundidade, fundo).
+// Etapa 2: chão texturizado com Phong por fragmento.
+// Etapa 3: iluminação de Phong com duas luzes.
+// Etapa 4: Bunny (PLY + half-edge + normais pela estrela).
+// Etapa 5: mesa gerada por marching cubes (tecla M alterna superfície/wireframe).
 import WebGPU from '../lib/webgpu.js';
 import {
     createIdentityMat4,
@@ -22,6 +20,7 @@ import phongTextureVert from './phong-texture.vert.js';
 import phongTextureFrag from './phong-texture.frag.js';
 import { createFloorGeometry } from './floor.js';
 import { loadPly } from './ply-loader.js';
+import { createTableGeometry, createWireframeIndices } from './table.js';
 
 const DEG_TO_RAD = Math.PI / 180;
 const degToRad = (deg) => deg * DEG_TO_RAD;
@@ -54,6 +53,10 @@ const BUNNY_CONFIG = {
     scale: 6.5,
     tableTopY: 1.6,
     sinkY: 0.0, // se a base irregular parecer flutuando sobre a mesa, ajustar para ~0.005
+};
+
+const TABLE_CONFIG = {
+    wireframeKey: 'm', // alterna a mesa entre superfície e wireframe (para validar a malha)
 };
 
 const VEC4_FLOATS = 4;
@@ -296,8 +299,39 @@ class Scene {
             ],
         });
 
+        // Mesmo shader de Phong, mas desenhando arestas (line-list) em vez de triângulos.
+        this.phongLineProgram = gpu.createProgram(phongVert, phongFrag, {
+            ...PIPELINE_DEFAULTS,
+            topology: 'line-list',
+            cullMode: 'none',
+            buffers: [
+                createVec4BufferLayout(SHADER_LOCATIONS.position),
+                createVec4BufferLayout(SHADER_LOCATIONS.normal),
+            ],
+        });
+
         this.bunnyPlacement = createBunnyModelMatrix(bunnyPly.bounds);
         const bunnyGeometry = createBunnyGeometry(bunnyPly);
+
+        // Etapa 5: malha da mesa gerada uma única vez, na inicialização.
+        const tableGeometry = createTableGeometry();
+        this.tableStats = tableGeometry.stats;
+        console.info('[5] Marching cubes:', this.tableStats);
+
+        this.tableSurface = new PhongMesh(gpu, this.phongProgram, tableGeometry, MATERIALS.table);
+        this.tableWireframe = new PhongMesh(
+            gpu,
+            this.phongLineProgram,
+            { buffers: tableGeometry.buffers, indices: createWireframeIndices(tableGeometry.indices) },
+            MATERIALS.table,
+        );
+        this.showTableWireframe = false;
+
+        window.addEventListener('keydown', (e) => {
+            if (e.key.toLowerCase() === TABLE_CONFIG.wireframeKey) {
+                this.showTableWireframe = !this.showTableWireframe;
+            }
+        });
 
         console.info('[4c] Bunny bounds:', bunnyPly.bounds);
         console.info('[4c] Bunny placement:', {
@@ -321,16 +355,16 @@ class Scene {
                 MATERIALS.bunny,
                 { model: this.bunnyPlacement.model },
             ),
-            // Etapa 5: inserir aqui a PhongMesh da mesa gerada por Marching Cubes (MATERIALS.table)
         ];
     }
 
     draw() {
         const view = this.camera.getViewMatrix();
         const projection = this.camera.getProjectionMatrix();
+        const table = this.showTableWireframe ? this.tableWireframe : this.tableSurface;
 
         this.gpu.start();
-        for (const mesh of this.meshes) {
+        for (const mesh of [...this.meshes, table]) {
             mesh.draw(view, projection);
         }
         this.gpu.finish();
@@ -355,9 +389,11 @@ class Main {
 
             const [tx, ty, tz] = this.scene.bunnyPlacement.translation;
             const [w, h] = this.scene.bunnyPlacement.scaledSize;
+            const { resolution, vertices, triangles, milliseconds } = this.scene.tableStats;
             status.textContent =
-                `Etapa 4c | ${report} · T=(${tx.toFixed(3)}, ${ty.toFixed(3)}, ${tz.toFixed(3)}) · L=${w.toFixed(2)}, H=${h.toFixed(2)}\n` +
-                `Roda do mouse: zoom | Clicar e arrastar: girar`;
+                `${report} · Bunny T=(${tx.toFixed(3)}, ${ty.toFixed(3)}, ${tz.toFixed(3)}) · L=${w.toFixed(2)}, H=${h.toFixed(2)}\n` +
+                `Mesa ${resolution.join('x')}: ${vertices} vértices, ${triangles} triângulos em ${milliseconds.toFixed(0)} ms\n` +
+                `Roda do mouse: zoom | Clicar e arrastar: girar | M: malha da mesa`;
             this.render();
         } catch (error) {
             console.error(error);
