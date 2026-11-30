@@ -1,41 +1,3 @@
-/*
- * Tabela de casos do Marching Cubes.
- *
- * Fonte: tabela clássica de Lorensen & Cline (1987), na versão divulgada por
- * Paul Bourke ("Polygonising a scalar field", paulbourke.net/geometry/polygonise).
- * É só um dado (uma lista de números), não uma biblioteca: grade, casos,
- * interpolação, malha e normais estão em marching-cubes.js.
- *
- * Numeração dos cantos e das arestas da célula (mesma da tabela):
- *
- *              7 -------- 6 ------- 6
- *             /|                   /|
- *           11 |                 10 |          canto  deslocamento (i, j, k)
- *           /  7                 /  5            0      (0, 0, 0)
- *          3 -------- 2 ------- 2   |            1      (1, 0, 0)
- *          |   |                |   |            2      (1, 1, 0)
- *          |   4 -------- 4 ----|-- 5            3      (0, 1, 0)
- *          3  /                 1  /             4      (0, 0, 1)
- *          | 8                  | 9              5      (1, 0, 1)
- *          |/                   |/               6      (1, 1, 1)
- *          0 -------- 0 ------- 1                7      (0, 1, 1)
- *
- *   Arestas: 0: 0-1   1: 1-2   2: 2-3   3: 3-0
- *            4: 4-5   5: 5-6   6: 6-7   7: 7-4
- *            8: 0-4   9: 1-5  10: 2-6  11: 3-7
- *
- * Índice do caso: soma de 2^c para cada canto c com F < 0 (dentro da mesa).
- * Cada linha da tabela lista arestas de 3 em 3: cada trio é um triângulo cujos
- * vértices são os pontos onde a superfície corta essas arestas.
- *
- * Só as linhas 0 a 127 estão escritas. O caso 255 - c tem os mesmos cantos com
- * os papéis de dentro/fora trocados, logo a superfície corta as mesmas arestas
- * e os triângulos são os mesmos, mas com o "lado de fora" invertido. Por isso,
- * para c >= 128, a linha c é a linha 255 - c com a ordem dos vértices de cada
- * triângulo invertida, como na tabela de Bourke. Assim todos os triângulos
- * gerados têm a mesma orientação em relação ao interior da superfície.
- */
-
 export const CORNER_OFFSETS = [
     [0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0],
     [0, 0, 1], [1, 0, 1], [1, 1, 1], [0, 1, 1],
@@ -183,7 +145,6 @@ const LAST_CASE = CASE_COUNT - 1;
 const FIRST_COMPLEMENT_CASE = CASE_COUNT / 2;
 const TRIANGLE_VERTICES = 3;
 
-// Inverte a ordem dos vértices de cada triângulo (a -> c -> b em vez de a -> b -> c).
 const reverseWinding = (edges) => {
     const reversed = [];
     for (let e = 0; e < edges.length; e += TRIANGLE_VERTICES) {

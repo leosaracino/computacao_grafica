@@ -2,7 +2,6 @@ export function createFloorGeometry(halfSize = 8, tileSize = 2) {
     const s = halfSize;
     const u = halfSize / tileSize;
 
-    // Ordem anti-horária vista de cima (+Y)
     const positions = [
         -s, 0,  s, 1,
          s, 0,  s, 1,
@@ -17,7 +16,6 @@ export function createFloorGeometry(halfSize = 8, tileSize = 2) {
         0, 1, 0, 0,
     ];
 
-    // uv = (x, z) / tileSize (armazenado em vec4f para manter o stride de 4 floats)
     const uvs = [
         -u,  u, 0, 0,
          u,  u, 0, 0,

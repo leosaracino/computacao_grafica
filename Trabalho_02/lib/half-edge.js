@@ -85,7 +85,6 @@ export class HalfEdgeDS {
       const a = he.vertex.vid;
       const b = he.next.vertex.vid;
 
-      // Só pareia semi-arestas de sentido oposto: a -> b com b -> a.
       const revKey = `${b},${a}`;
       const op = visited.get(revKey);
 
@@ -162,7 +161,6 @@ export class HalfEdgeDS {
         const vec2y = v2[1] - v0[1];
         const vec2z = v2[2] - v0[2];
 
-        // Produto vetorial (v1 - v0) x (v2 - v0): magnitude = 2 * área da face.
         nx += vec1y * vec2z - vec1z * vec2y;
         ny += vec1z * vec2x - vec1x * vec2z;
         nz += vec1x * vec2y - vec1y * vec2x;

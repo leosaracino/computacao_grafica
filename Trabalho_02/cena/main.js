@@ -1,9 +1,3 @@
-// Trabalho 02: Stanford Bunny sobre mesa implícita.
-// Etapa 1: cena base (câmera, projeção, profundidade, fundo).
-// Etapa 2: chão texturizado com Phong por fragmento.
-// Etapa 3: iluminação de Phong com duas luzes.
-// Etapa 4: Bunny (PLY + half-edge + normais pela estrela).
-// Etapa 5: mesa gerada por marching cubes (tecla M alterna superfície/wireframe).
 import WebGPU from '../lib/webgpu.js';
 import {
     createIdentityMat4,
@@ -52,11 +46,11 @@ const FLOOR_CONFIG = {
 const BUNNY_CONFIG = {
     scale: 6.5,
     tableTopY: 1.6,
-    sinkY: 0.0, // se a base irregular parecer flutuando sobre a mesa, ajustar para ~0.005
+    sinkY: 0.0,
 };
 
 const TABLE_CONFIG = {
-    wireframeKey: 'm', // alterna a mesa entre superfície e wireframe (para validar a malha)
+    wireframeKey: 'm',
 };
 
 const VEC4_FLOATS = 4;
@@ -74,7 +68,6 @@ const TEXTURE_BINDING = {
     texture: 1,
 };
 
-// 4 mat4x4 (64 floats) + 7 vec4 (28 floats) = 92 floats
 const PHONG_UNIFORM_OFFSETS = {
     model: 0,
     view: 16,
@@ -86,12 +79,10 @@ const PHONG_UNIFORM_OFFSETS = {
     light1Color: 76,
     ambientColor: 80,
     baseColor: 84,
-    material: 88, // ka, kd, ks, shininess
+    material: 88,
 };
 const PHONG_UNIFORM_FLOATS = PHONG_UNIFORM_OFFSETS.material + VEC4_FLOATS;
 
-// Com o Bunny apoiado sobre a mesa os buracos da base ficam ocultos.
-// Se ficarem visíveis, usar cullMode: 'none' no pipeline do Bunny e inverter a normal no frag shader.
 const PIPELINE_DEFAULTS = {
     cullMode: 'back',
     frontFace: 'ccw',
@@ -118,7 +109,6 @@ const LIGHTS = {
     ambient: [1.0, 1.0, 1.0, 1.0],
 };
 
-// params: [ka, kd, ks, shininess]
 const MATERIALS = {
     bunny: { baseColor: [0.95, 0.92, 0.82, 1.0], params: [0.20, 0.75, 0.15, 32.0] },
     table: { baseColor: [0.30, 0.52, 0.90, 1.0], params: [0.20, 0.75, 0.15, 24.0] },
@@ -154,9 +144,8 @@ function createBunnyGeometry(bunnyPly) {
     heds.build(bunnyPly.coords, bunnyPly.indices);
     const [coords, , normals, indices] = heds.getVBOs();
 
-    // Opcional para o relatório (Etapa 4b)
     if (typeof heds.getTopologyStats === 'function') {
-        console.info('[4b] HalfEdge stats:', heds.getTopologyStats());
+        console.info('HalfEdge stats:', heds.getTopologyStats());
     }
 
     return {
@@ -299,7 +288,6 @@ class Scene {
             ],
         });
 
-        // Mesmo shader de Phong, mas desenhando arestas (line-list) em vez de triângulos.
         this.phongLineProgram = gpu.createProgram(phongVert, phongFrag, {
             ...PIPELINE_DEFAULTS,
             topology: 'line-list',
@@ -313,7 +301,6 @@ class Scene {
         this.bunnyPlacement = createBunnyModelMatrix(bunnyPly.bounds);
         const bunnyGeometry = createBunnyGeometry(bunnyPly);
 
-        // Etapa 5: malha da mesa gerada uma única vez, na inicialização.
         const tableGeometry = createTableGeometry();
         this.tableStats = tableGeometry.stats;
         console.info('[5] Marching cubes:', this.tableStats);
@@ -333,8 +320,8 @@ class Scene {
             }
         });
 
-        console.info('[4c] Bunny bounds:', bunnyPly.bounds);
-        console.info('[4c] Bunny placement:', {
+        console.info('Bunny bounds:', bunnyPly.bounds);
+        console.info('Bunny placement:', {
             scale: this.bunnyPlacement.scale,
             translation: this.bunnyPlacement.translation,
             scaledSize: this.bunnyPlacement.scaledSize,

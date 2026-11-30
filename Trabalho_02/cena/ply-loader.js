@@ -1,5 +1,3 @@
-// Parser ASCII de arquivos PLY com validação de cabeçalho/índices e cálculo dinâmico da bounding box.
-
 const VEC4_FLOATS = 4;
 
 export function computeBounds(coords) {

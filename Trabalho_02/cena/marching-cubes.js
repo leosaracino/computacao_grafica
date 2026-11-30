@@ -1,31 +1,15 @@
-// Marching Cubes: extensão para 3D do marching squares da aula 12 (12 - modelagem).
-//
-// Passos:
-//   1. Avaliar F uma única vez em cada nó de uma grade regular.
-//   2. Para cada célula (cubo), montar o índice do caso a partir dos 8 cantos.
-//   3. Consultar a tabela de casos: quais arestas são cortadas e como ligá-las.
-//   4. Calcular o ponto de corte em cada aresta por interpolação linear.
-//   5. Montar uma malha indexada, reaproveitando o vértice de cada aresta da grade
-//      (células vizinhas compartilham arestas, então o ponto é calculado uma vez).
-//   6. Normais pelo gradiente de F (que aponta para fora da superfície).
 import { CORNER_OFFSETS, EDGE_CORNERS, TRI_TABLE } from './marching-cubes-table.js';
 
-const ISO_VALUE = 0;            // superfície: F = 0; interior: F < 0
+const ISO_VALUE = 0;            
 const CORNERS_PER_CELL = 8;
 const TRIANGLE_VERTICES = 3;
-const AXES = 3;                 // x, y, z
+const AXES = 3;                 
 const VEC4_FLOATS = 4;
-const POINT_W = 1;              // w = 1: posição
-const VECTOR_W = 0;             // w = 0: direção (normal)
+const POINT_W = 1;              
+const VECTOR_W = 0;             
 
-// Com a numeração de cantos de marching-cubes-table.js, os triângulos da tabela
-// saem em ordem horária vista de fora. Invertendo a ordem eles ficam anti-horários,
-// o que o pipeline espera (frontFace: 'ccw', cullMode: 'back').
 const REVERSE_TABLE_WINDING = true;
 
-// Cada aresta da célula vira (canto de origem, eixo): a aresta parte do canto de
-// menor coordenada e anda +1 no eixo indicado. Isso dá a cada aresta da grade uma
-// chave única, compartilhada por todas as células que a contêm.
 const EDGE_ORIGINS = EDGE_CORNERS.map(([a, b]) => {
     const pa = CORNER_OFFSETS[a];
     const pb = CORNER_OFFSETS[b];
@@ -36,12 +20,6 @@ const EDGE_ORIGINS = EDGE_CORNERS.map(([a, b]) => {
 
 const isPositiveInteger = (n) => Number.isSafeInteger(n) && n > 0;
 
-/**
- * Gera a malha triangular da superfície field(x, y, z) = 0.
- * bounds: { minX, maxX, minY, maxY, minZ, maxZ }; resolution: [nx, ny, nz] células.
- * gradient(x, y, z) devolve o gradiente de field (usado como normal).
- * Saída no formato que gpu.createShape espera: posições e normais em xyzw + índices.
- */
 export function marchingCubes(field, gradient, bounds, resolution) {
     const { minX, maxX, minY, maxY, minZ, maxZ } = bounds;
     const [nx, ny, nz] = resolution;
@@ -56,14 +34,12 @@ export function marchingCubes(field, gradient, bounds, resolution) {
     const cellSize = [(maxX - minX) / nx, (maxY - minY) / ny, (maxZ - minZ) / nz];
     const [dx, dy, dz] = cellSize;
 
-    // Nós da grade: (i, j, k) com i em x, j em y, k em z, guardados em um único array.
     const strideJ = nx + 1;
     const strideK = strideJ * (ny + 1);
     const axisStride = [1, strideJ, strideK];
     const nodeIndex = (i, j, k) => i + strideJ * j + strideK * k;
     const nodePosition = (i, j, k) => [minX + i * dx, minY + j * dy, minZ + k * dz];
 
-    // 1. Amostragem: F avaliada uma vez por nó (mesmo padrão do marching squares).
     const samples = new Float64Array(strideK * (nz + 1));
     for (let k = 0; k <= nz; k++) {
         for (let j = 0; j <= ny; j++) {
@@ -80,10 +56,9 @@ export function marchingCubes(field, gradient, bounds, resolution) {
     const positions = [];
     const normals = [];
     const indices = [];
-    const edgeVertex = new Map();   // chave da aresta da grade -> índice do vértice
+    const edgeVertex = new Map();   
     const casesUsed = new Set();
 
-    // 4. Vértice no ponto de corte da aresta `edge` da célula (ci, cj, ck).
     const vertexOnEdge = (ci, cj, ck, edge) => {
         const { origin, axis } = EDGE_ORIGINS[edge];
         const [oi, oj, ok] = CORNER_OFFSETS[origin];
@@ -95,8 +70,6 @@ export function marchingCubes(field, gradient, bounds, resolution) {
             return cached;
         }
 
-        // Interpolação linear: t = Fa / (Fa - Fb). Os valores são divididos pelo
-        // maior módulo antes da subtração, como na aula, para evitar estouro.
         const fa = samples[node] - ISO_VALUE;
         const fb = samples[node + axisStride[axis]] - ISO_VALUE;
         const scale = Math.max(Math.abs(fa), Math.abs(fb));
@@ -118,7 +91,7 @@ export function marchingCubes(field, gradient, bounds, resolution) {
     for (let ck = 0; ck < nz; ck++) {
         for (let cj = 0; cj < ny; cj++) {
             for (let ci = 0; ci < nx; ci++) {
-                // 2. Índice do caso: o canto c soma 2^c se estiver dentro (F < 0).
+
                 let caseIndex = 0;
                 for (let c = 0; c < CORNERS_PER_CELL; c++) {
                     const [oi, oj, ok] = CORNER_OFFSETS[c];
@@ -127,7 +100,6 @@ export function marchingCubes(field, gradient, bounds, resolution) {
                     }
                 }
 
-                // 3. Triângulos do caso (casos 0 e 255 não têm nenhum).
                 const edges = TRI_TABLE[caseIndex];
                 if (edges.length > 0) {
                     casesUsed.add(caseIndex);
